@@ -5,6 +5,7 @@ for deterministic integration with MoonBlokz storage and chain logic.
 */
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 // Exactly one signature scheme (DEC-246); the crypto crate enforces the same rule.
 #[cfg(not(any(feature = "schnorr", feature = "bls-min-sig", feature = "bls-min-pk")))]
