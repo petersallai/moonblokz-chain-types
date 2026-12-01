@@ -531,7 +531,7 @@ pub const TWIN_FACT_PREFIX_SIZE: usize = TWIN_M_OFFSET + 1;
 /// Length of a twin fact block payload naming `m` subgroup members (FR71,
 /// DEC-278, little-endian): `proof_header[HEADER_SIZE] ‖ proof_payload_hash[32] ‖
 /// snapshot u32 ‖ m u8`, and for a round-opening block (`m ≥ 1`) the round's
-/// index `j u32` (the opener's creator rank, which keys the supporters' ring,
+/// index `k u32` (the opener's creator rank, which keys the supporters' ring,
 /// Story 6.13 code review DN1) ‖ `members[m] u32`. The one statement of the
 /// layout, shared by the framing and the writer.
 pub const fn twin_fact_size(m: usize) -> usize {
@@ -639,7 +639,7 @@ impl<'a> TwinFactView<'a> {
         self.bytes[TWIN_M_OFFSET]
     }
 
-    /// The round's index `j` (the opener's creator rank at its parent); `None`
+    /// The round's index `k` (the opener's creator rank at its parent); `None`
     /// for a penalty-only block.
     pub fn round(&self) -> Option<u32> {
         (self.m() > 0).then(|| read_u32_le(self.bytes, TWIN_FACT_PREFIX_SIZE))
@@ -2716,7 +2716,7 @@ mod tests {
             &[
                 0x0A, 0x0B, 0x0C, 0x0D, // snapshot LE
                 2,    // m
-                0x16, 0x15, 0x14, 0x13, // j LE
+                0x16, 0x15, 0x14, 0x13, // k LE
                 0x04, 0x03, 0x02, 0x01, // member 0 LE
                 0x08, 0x07, 0x06, 0x05, // member 1 LE
             ]
