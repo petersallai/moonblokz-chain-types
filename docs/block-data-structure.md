@@ -12,7 +12,7 @@ Every block has two parts: a **fixed-size header** and a **variable-size
 payload**. The total size of a block is capped twice: by the chain's
 `block_size_limit` (configuration ID 3, the consensus rule) and by the build's
 capacity `MAX_BLOCK_SIZE`, which a build selects with a block-size tier feature
-(`block-size-2016` by default, or `block-size-65536`). Acceptance refuses a chain
+(`block-size-2015` by default, or `block-size-65536`). Acceptance refuses a chain
 whose `block_size_limit` exceeds the build's capacity, so a block above the
 capacity is a local refusal, never evidence of invalidity.
 
@@ -28,7 +28,7 @@ vulnerabilities.
 
 ## Constants
 
-- `MAX_BLOCK_SIZE` = 2016 (`block-size-2016`, the reference LoRa tier) or 65 536 (`block-size-65536`)
+- `MAX_BLOCK_SIZE` = 2015 (`block-size-2015`, the reference LoRa tier) or 65 536 (`block-size-65536`)
 - `HEADER_SIZE = 122`
 - `MAX_PAYLOAD_SIZE = MAX_BLOCK_SIZE - HEADER_SIZE`
 
