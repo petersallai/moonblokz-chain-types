@@ -45,10 +45,10 @@ use moonblokz_crypto::{
 /// protocol constant. The chain's own maximum is configuration ID 3
 /// `block_size_limit`; acceptance refuses a chain that declares more than this
 /// capacity, so a block above it is a local refusal, never evidence (DEC-225).
-#[cfg(feature = "block-size-2016")]
-pub const MAX_BLOCK_SIZE: usize = 2016;
+#[cfg(feature = "block-size-2015")]
+pub const MAX_BLOCK_SIZE: usize = 2015;
 /// This build's block capacity in bytes (the `block-size-65536` tier, the first
-/// above `u16`; see the `block-size-2016` documentation).
+/// above `u16`; see the `block-size-2015` documentation).
 #[cfg(feature = "block-size-65536")]
 pub const MAX_BLOCK_SIZE: usize = 65536;
 
@@ -1436,7 +1436,7 @@ mod tests {
 
     /// The 8-byte balance prefix leaves room for 39 / 16 / 28 entries per reference block
     /// (Schnorr / min-sig / min-pk, DEC-251); one more is refused.
-    #[cfg(feature = "block-size-2016")]
+    #[cfg(feature = "block-size-2015")]
     #[test]
     fn a_reference_balance_block_holds_the_entries_its_payload_fits() {
         let fit = (MAX_PAYLOAD_SIZE - 8) / crate::NODE_INFO_SIZE;
@@ -1865,9 +1865,9 @@ mod tests {
                 + AGGREGATED_SIGNATURE_VARIABLE_SIZE * 40
                 + 2
         );
-        // The late-entry room in a 2 016 B block (configuration ID 3's
+        // The late-entry room in a 2 015 B block (configuration ID 3's
         // default), as the builder computes it.
-        let room = (2016 - HEADER_SIZE - fixed) / APPROVAL_LATE_ENTRY_SIZE;
+        let room = (2015 - HEADER_SIZE - fixed) / APPROVAL_LATE_ENTRY_SIZE;
         #[cfg(feature = "schnorr")]
         assert_eq!(room, 69);
         #[cfg(feature = "bls-min-sig")]
@@ -2277,7 +2277,7 @@ mod tests {
             ..sample_header()
         });
         // NODE_TRANSFER_SIZE = 101 after the 2-byte count; on the reference tier
-        // 18 * 101 = 1818 <= 1892 and 19 * 101 = 1919 > 1892.
+        // with Schnorr 18 * 101 = 1818 <= 1891 and 19 * 101 = 1919 > 1891.
         let fit = (MAX_PAYLOAD_SIZE - 2) / crate::transaction::NODE_TRANSFER_SIZE;
         for _ in 0..fit {
             builder.add_node_transfer(&nt).unwrap();

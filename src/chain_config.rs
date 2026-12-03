@@ -649,7 +649,7 @@ mod tests {
     // On the reference tier the payload capacity refuses first. On larger tiers
     // the 126 distinct identifiers run out before the capacity does (a protocol
     // bound, DEC-222), so there is no capacity refusal to observe.
-    #[cfg(feature = "block-size-2016")]
+    #[cfg(feature = "block-size-2015")]
     #[test]
     fn builder_reserves_room_for_the_signature() {
         let mut builder = ChainConfigPayloadBuilder::new();

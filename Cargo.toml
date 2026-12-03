@@ -13,7 +13,7 @@ categories = ["embedded", "no-std"]
 # Exactly one signature scheme must be enabled (DEC-246): `schnorr` (default),
 # `bls-min-sig` or `bls-min-pk`. The wire layouts are derived from the scheme's
 # sizes (DEC-251).
-default = ["schnorr", "block-size-2016"]
+default = ["schnorr", "block-size-2015"]
 schnorr = ["moonblokz-crypto/schnorr"]
 bls-min-sig = ["moonblokz-crypto/bls-min-sig"]
 bls-min-pk = ["moonblokz-crypto/bls-min-pk"]
@@ -21,7 +21,7 @@ bls-min-pk = ["moonblokz-crypto/bls-min-pk"]
 # (`MAX_BLOCK_SIZE`, DEC-220). The chain's own maximum is configuration ID 3
 # `block_size_limit`, which acceptance bounds by this capacity. The tier is the
 # binary's choice, like the crypto backend: dependents forward it.
-block-size-2016 = []
+block-size-2015 = []
 block-size-65536 = []
 
 [dependencies]
