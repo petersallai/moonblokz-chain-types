@@ -981,6 +981,17 @@ impl BlockBuilder {
         self.append_item(bytes)
     }
 
+    /// The transactions added so far, in order: `None` until the first
+    /// transaction sets `PAYLOAD_TYPE_TRANSACTION`. Read-only: a block creator
+    /// that applied each added transaction to its state reads them back to
+    /// judge the next one and to undo them newest first (Story 8.3).
+    pub fn transactions(&self) -> Option<TransactionBlockPayloadView<'_>> {
+        if self.header.payload_type != PAYLOAD_TYPE_TRANSACTION || self.payload_len == 0 {
+            return None;
+        }
+        TransactionBlockPayloadView::new(&self.payload[..self.payload_len])
+    }
+
     /// Sets the chain-config payload from its raw binary form.
     ///
     /// Unlike the transaction/balance builders, a chain-config
@@ -2189,6 +2200,33 @@ mod tests {
         assert_eq!(txp.count(), 1);
         let tx = txp.iter().next().unwrap();
         assert_eq!(tx.as_node_transfer().unwrap().amount(), 1000);
+    }
+
+    #[test]
+    fn block_builder_transactions_reads_back_what_was_added() {
+        let sig = [0xAA; SIGNATURE_SIZE];
+        let mut builder = BlockBuilder::new().header(BlockHeader {
+            payload_type: 0,
+            ..sample_header()
+        });
+        assert!(builder.transactions().is_none(), "nothing added yet");
+        for amount in [1000, 2000] {
+            let nt = NodeTransfer::new(99, 10, 1, 2, amount, 5, 42, &sig);
+            builder.add_transaction_bytes(nt.as_bytes()).unwrap();
+        }
+        let txs = builder.transactions().unwrap();
+        assert_eq!(txs.count(), 2);
+        let amounts: [u64; 2] = core::array::from_fn(|i| {
+            txs.iter()
+                .nth(i)
+                .unwrap()
+                .as_node_transfer()
+                .unwrap()
+                .amount()
+        });
+        assert_eq!(amounts, [1000, 2000]);
+        let block = builder.build_signed(&test_crypto()).unwrap();
+        assert_eq!(block.transactions().unwrap().iter().count(), 2);
     }
 
     #[test]
