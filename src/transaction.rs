@@ -775,6 +775,16 @@ const _: () = assert!(NODE_TRANSFER_SIGNATURE_OFFSET + SIGNATURE_SIZE == NODE_TR
 const _: () = assert!(REGISTRATION_SIGNATURE_OFFSET + SIGNATURE_SIZE == REGISTRATION_SIZE);
 const _: () = assert!(1 + UTXO_INPUT_SIGNATURE_OFFSET + SIGNATURE_SIZE == UTXO_INPUT_SIZE);
 
+/// The smallest transaction a mempool holds (DEC-461): a complex transaction
+/// with one UTXO input and one balance output. Every other kind is larger; a
+/// complex transaction has at least one output (DEC-308), and a zero-input
+/// one (a carry-forward, FR51) is a block creator's own, never a mempool
+/// entry. Bounds how many transactions one block can carry; not a validity
+/// rule.
+pub const MIN_TRANSACTION_SIZE: usize = TX_HEADER_SIZE + 2 + UTXO_INPUT_SIZE + BALANCE_OUTPUT_SIZE;
+const _: () = assert!(MIN_TRANSACTION_SIZE < NODE_TRANSFER_SIZE);
+const _: () = assert!(MIN_TRANSACTION_SIZE < REGISTRATION_SIZE);
+
 /// Owned complex transaction builder for block construction.
 ///
 /// Inputs must be added before outputs.
@@ -1373,6 +1383,18 @@ mod tests {
         assert_eq!(rv.new_public_key(), &[0xCC; PUBLIC_KEY_SIZE]);
         assert_eq!(rv.new_key_signature(), &[0xDD; SIGNATURE_SIZE]);
         assert_eq!(rv.signature(), &[0xEE; SIGNATURE_SIZE]);
+    }
+
+    /// DEC-461: the smallest mempool transaction is one UTXO input and one
+    /// balance output — `35 + SIGNATURE_SIZE` bytes.
+    #[test]
+    fn min_transaction_size_is_one_utxo_input_and_one_balance_output() {
+        let mut cx = ComplexTransaction::new(1);
+        cx.add_utxo_input(41, 3, 5000, &[0xCD; SIGNATURE_SIZE])
+            .unwrap();
+        cx.add_balance_output(2, 5000).unwrap();
+        assert_eq!(cx.as_bytes().len(), MIN_TRANSACTION_SIZE);
+        assert_eq!(MIN_TRANSACTION_SIZE, 35 + SIGNATURE_SIZE);
     }
 
     #[test]
