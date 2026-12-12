@@ -784,6 +784,9 @@ const _: () = assert!(1 + UTXO_INPUT_SIGNATURE_OFFSET + SIGNATURE_SIZE == UTXO_I
 pub const MIN_TRANSACTION_SIZE: usize = TX_HEADER_SIZE + 2 + UTXO_INPUT_SIZE + BALANCE_OUTPUT_SIZE;
 const _: () = assert!(MIN_TRANSACTION_SIZE < NODE_TRANSFER_SIZE);
 const _: () = assert!(MIN_TRANSACTION_SIZE < REGISTRATION_SIZE);
+// The smallest input and the smallest output it is built from.
+const _: () = assert!(UTXO_INPUT_SIZE <= BALANCE_INPUT_SIZE);
+const _: () = assert!(BALANCE_OUTPUT_SIZE <= UTXO_OUTPUT_SIZE);
 
 /// Owned complex transaction builder for block construction.
 ///
