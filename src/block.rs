@@ -542,6 +542,8 @@ pub const fn twin_fact_size(m: usize) -> usize {
     }
 }
 
+// `m` is one byte: the writer's cast and the frame's read rely on it.
+const _: () = assert!(APPROVAL_MAX_SUBGROUP <= u8::MAX as usize);
 // The largest round-opening fact block fits every block-size tier's payload.
 const _: () = assert!(twin_fact_size(APPROVAL_MAX_SUBGROUP) <= MAX_PAYLOAD_SIZE);
 // The ratified sizes per scheme: penalty-only, a round of 79 and of 99 members.
@@ -559,8 +561,8 @@ const _: () =
 /// length, [`twin_fact_size`]`(members.len())`: the other twin's header
 /// (`proof_header`, signature included) ‖ its payload hash ‖ `snapshot` ‖ `m`,
 /// and for a round-opening block (`members` not empty) the round's index `k` ‖
-/// `members` in ascending `node_value` order; `k` is not written for a
-/// penalty-only block. The one writer of the layout [`TwinFactView`] reads, for
+/// `members` as given (the caller ranks them in ascending `node_value` order,
+/// DEC-278); `k` is not written for a penalty-only block. The one writer of the layout [`TwinFactView`] reads, for
 /// use over [`BlockBuilder::twin_fact_payload_mut`]. Refused: a `proof_header`
 /// that is not `HEADER_SIZE` bytes, more than [`APPROVAL_MAX_SUBGROUP`]
 /// members, or an `out` shorter than the payload.
@@ -588,7 +590,7 @@ pub fn write_twin_fact(
     out[..HEADER_SIZE].copy_from_slice(proof_header);
     out[HEADER_SIZE..TWIN_SNAPSHOT_OFFSET].copy_from_slice(proof_payload_hash);
     out[TWIN_SNAPSHOT_OFFSET..TWIN_M_OFFSET].copy_from_slice(&snapshot.to_le_bytes());
-    // Bounded by `APPROVAL_MAX_SUBGROUP <= u8::MAX` above.
+    // Bounded by `APPROVAL_MAX_SUBGROUP <= u8::MAX` (asserted below).
     out[TWIN_M_OFFSET] = members.len() as u8;
     if !members.is_empty() {
         out[TWIN_FACT_PREFIX_SIZE..TWIN_FACT_PREFIX_SIZE + 4].copy_from_slice(&k.to_le_bytes());
@@ -2700,6 +2702,46 @@ mod tests {
     }
 
     const TEST_ROUND: u32 = 0x1314_1516;
+
+    /// Story 8.6 code review P6 — the writer against hand-placed bytes, every
+    /// offset counted here from the field widths (header ‖ 32-byte payload
+    /// hash ‖ snapshot LE ‖ `m` ‖ `k` LE ‖ members LE), not from the layout
+    /// constants the writer and [`TwinFactView`] share; the view reads the
+    /// hand-placed bytes back.
+    #[test]
+    fn write_twin_fact_matches_hand_placed_bytes() {
+        let mut header = [0u8; HEADER_SIZE];
+        for (i, byte) in header.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        let hash = [0xA5u8; 32];
+        let mut expected = [0u8; HEADER_SIZE + 32 + 4 + 1 + 4 + 8];
+        expected[..HEADER_SIZE].copy_from_slice(&header);
+        expected[HEADER_SIZE..HEADER_SIZE + 32].copy_from_slice(&hash);
+        let at = HEADER_SIZE + 32;
+        expected[at..at + 4].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+        expected[at + 4] = 2;
+        expected[at + 5..at + 9].copy_from_slice(&[0x16, 0x15, 0x14, 0x13]);
+        expected[at + 9..at + 17].copy_from_slice(&[7, 0, 0, 0, 0, 1, 0, 0]);
+
+        let mut out = [0u8; HEADER_SIZE + 64];
+        let len =
+            write_twin_fact(&mut out, &header, &hash, 0x0102_0304, TEST_ROUND, &[7, 256]).unwrap();
+        assert_eq!(&out[..len], &expected[..]);
+        let view = TwinFactView::from_payload(&expected).unwrap();
+        assert_eq!(view.proof_header(), &header[..]);
+        assert_eq!(view.m(), 2);
+        assert_eq!(view.round(), Some(TEST_ROUND));
+        assert_eq!((view.member(0), view.member(1)), (Some(7), Some(256)));
+
+        // Penalty-only: `m = 0`, no `k`, no members.
+        let mut penalty = [0u8; HEADER_SIZE + 32 + 4 + 1];
+        penalty.copy_from_slice(&expected[..HEADER_SIZE + 32 + 4 + 1]);
+        penalty[at + 4] = 0;
+        let len = write_twin_fact(&mut out, &header, &hash, 0x0102_0304, TEST_ROUND, &[]).unwrap();
+        assert_eq!(&out[..len], &penalty[..]);
+        assert_eq!(TwinFactView::from_payload(&penalty).unwrap().round(), None);
+    }
 
     fn twin_block(members: &[u32]) -> Block {
         let twin = preimage_block();
