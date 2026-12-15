@@ -312,7 +312,9 @@ impl<'a> BlockView<'a> {
                 crate::chain_config::content_end(payload)?.checked_add(SIGNATURE_SIZE)?
             }
             PAYLOAD_TYPE_APPROVAL => approval_frame(payload)?.len,
-            PAYLOAD_TYPE_TWIN_FACT => twin_frame(payload)?,
+            PAYLOAD_TYPE_TWIN_FACT => {
+                (payload.len() >= TWIN_FACT_SIZE).then_some(TWIN_FACT_SIZE)?
+            }
             _ => return None,
         };
 
@@ -522,114 +524,66 @@ impl<'a> ApprovalView<'a> {
 /// Offset of a twin fact block's `snapshot u32`, after the proof header and the
 /// proof's payload hash.
 const TWIN_SNAPSHOT_OFFSET: usize = HEADER_SIZE + HASH_SIZE;
-/// Offset of a twin fact block's subgroup size `m u8`.
-const TWIN_M_OFFSET: usize = TWIN_SNAPSHOT_OFFSET + 4;
-/// Size of a twin fact block payload without members: a penalty-only block
-/// (`m = 0`). 159 / 143 / 191 B with Schnorr / `bls-min-sig` / `bls-min-pk`.
-pub const TWIN_FACT_PREFIX_SIZE: usize = TWIN_M_OFFSET + 1;
+/// Length of a twin fact block payload (FR71, DEC-278, DEC-504, little-endian):
+/// `proof_header[HEADER_SIZE] ‖ proof_payload_hash[32] ‖ snapshot u32`, fixed.
+/// 158 / 142 / 190 B with Schnorr / `bls-min-sig` / `bls-min-pk`. The one
+/// statement of the layout, shared by the framing and the writer.
+pub const TWIN_FACT_SIZE: usize = TWIN_SNAPSHOT_OFFSET + 4;
 
-/// Length of a twin fact block payload naming `m` subgroup members (FR71,
-/// DEC-278, little-endian): `proof_header[HEADER_SIZE] ‖ proof_payload_hash[32] ‖
-/// snapshot u32 ‖ m u8`, and for a round-opening block (`m ≥ 1`) the round's
-/// index `k u32` (the opener's creator rank, which keys the supporters' ring,
-/// Story 6.13 code review DN1) ‖ `members[m] u32`. The one statement of the
-/// layout, shared by the framing and the writer.
-pub const fn twin_fact_size(m: usize) -> usize {
-    if m == 0 {
-        TWIN_FACT_PREFIX_SIZE
-    } else {
-        TWIN_FACT_PREFIX_SIZE + 4 + 4 * m
-    }
-}
-
-// `m` is one byte: the writer's cast and the frame's read rely on it.
-const _: () = assert!(APPROVAL_MAX_SUBGROUP <= u8::MAX as usize);
-// The largest round-opening fact block fits every block-size tier's payload.
-const _: () = assert!(twin_fact_size(APPROVAL_MAX_SUBGROUP) <= MAX_PAYLOAD_SIZE);
-// The ratified sizes per scheme: penalty-only, a round of 79 and of 99 members.
+// The fact block fits every block-size tier's payload.
+const _: () = assert!(TWIN_FACT_SIZE <= MAX_PAYLOAD_SIZE);
+// The ratified size per scheme (DEC-504).
 #[cfg(feature = "schnorr")]
-const _: () =
-    assert!(TWIN_FACT_PREFIX_SIZE == 159 && twin_fact_size(79) == 479 && twin_fact_size(99) == 559);
+const _: () = assert!(TWIN_FACT_SIZE == 158);
 #[cfg(feature = "bls-min-sig")]
-const _: () =
-    assert!(TWIN_FACT_PREFIX_SIZE == 143 && twin_fact_size(79) == 463 && twin_fact_size(99) == 543);
+const _: () = assert!(TWIN_FACT_SIZE == 142);
 #[cfg(feature = "bls-min-pk")]
-const _: () =
-    assert!(TWIN_FACT_PREFIX_SIZE == 191 && twin_fact_size(79) == 511 && twin_fact_size(99) == 591);
+const _: () = assert!(TWIN_FACT_SIZE == 190);
 
-/// Writes a twin fact block payload (FR71, DEC-278) into `out` and returns its
-/// length, [`twin_fact_size`]`(members.len())`: the other twin's header
-/// (`proof_header`, signature included) ‖ its payload hash ‖ `snapshot` ‖ `m`,
-/// and for a round-opening block (`members` not empty) the round's index `k` ‖
-/// `members` as given (the caller ranks them in ascending `node_value` order,
-/// DEC-278); `k` is not written for a penalty-only block. The one writer of the layout [`TwinFactView`] reads, for
-/// use over [`BlockBuilder::twin_fact_payload_mut`]. Refused: a `proof_header`
-/// that is not `HEADER_SIZE` bytes, more than [`APPROVAL_MAX_SUBGROUP`]
-/// members, or an `out` shorter than the payload.
+/// Writes a twin fact block payload (FR71, DEC-504) into `out` and returns its
+/// length, [`TWIN_FACT_SIZE`]: the other twin's header (`proof_header`,
+/// signature included) ‖ its payload hash ‖ `snapshot`. The one writer of the
+/// layout [`TwinFactView`] reads, for use over
+/// [`BlockBuilder::twin_fact_payload_mut`]. Refused: a `proof_header` that is
+/// not `HEADER_SIZE` bytes, or an `out` shorter than the payload.
 pub fn write_twin_fact(
     out: &mut [u8],
     proof_header: &[u8],
     proof_payload_hash: &[u8; HASH_SIZE],
     snapshot: u32,
-    k: u32,
-    members: &[u32],
 ) -> Result<usize, BlockError> {
     if proof_header.len() != HEADER_SIZE {
         return Err(BlockError::MalformedBlock("twin fact proof header size"));
     }
-    if members.len() > APPROVAL_MAX_SUBGROUP {
-        return Err(BlockError::MalformedBlock("twin fact subgroup size"));
-    }
-    let len = twin_fact_size(members.len());
-    if out.len() < len {
+    if out.len() < TWIN_FACT_SIZE {
         return Err(BlockError::PayloadTooLarge {
             max: out.len(),
-            actual: len,
+            actual: TWIN_FACT_SIZE,
         });
     }
     out[..HEADER_SIZE].copy_from_slice(proof_header);
     out[HEADER_SIZE..TWIN_SNAPSHOT_OFFSET].copy_from_slice(proof_payload_hash);
-    out[TWIN_SNAPSHOT_OFFSET..TWIN_M_OFFSET].copy_from_slice(&snapshot.to_le_bytes());
-    // Bounded by `APPROVAL_MAX_SUBGROUP <= u8::MAX` (asserted below).
-    out[TWIN_M_OFFSET] = members.len() as u8;
-    if !members.is_empty() {
-        out[TWIN_FACT_PREFIX_SIZE..TWIN_FACT_PREFIX_SIZE + 4].copy_from_slice(&k.to_le_bytes());
-    }
-    for (i, member) in members.iter().enumerate() {
-        let at = TWIN_FACT_PREFIX_SIZE + 4 + 4 * i;
-        out[at..at + 4].copy_from_slice(&member.to_le_bytes());
-    }
-    Ok(len)
-}
-
-/// Frames a twin fact block payload: its length, or `None` for an `m` above
-/// [`APPROVAL_MAX_SUBGROUP`] or a frame longer than `payload`.
-fn twin_frame(payload: &[u8]) -> Option<usize> {
-    let m = usize::from(*payload.get(TWIN_M_OFFSET)?);
-    if m > APPROVAL_MAX_SUBGROUP {
-        return None;
-    }
-    let len = twin_fact_size(m);
-    (len <= payload.len()).then_some(len)
+    out[TWIN_SNAPSHOT_OFFSET..TWIN_FACT_SIZE].copy_from_slice(&snapshot.to_le_bytes());
+    Ok(TWIN_FACT_SIZE)
 }
 
 /// Borrowed view of a twin fact block payload (`payload_type == 5`).
 ///
 /// The proof is the *other* twin's full header and its payload hash: the
 /// branch's own twin is on the branch. `c`, `s` and `hash(P)` are the proof
-/// header's creator, sequence and previous hash. `m = 0` is a penalty-only block;
-/// `m ≥ 1` opens an approval round whose ranked subgroup is `members`. Framed like
-/// [`BlockView::content_length`]'s arm, padding-tolerant.
+/// header's creator, sequence and previous hash. The block is evidence for the
+/// FR72 penalty only (DEC-503). Framed like [`BlockView::content_length`]'s
+/// arm: [`TWIN_FACT_SIZE`] bytes, padding-tolerant.
 pub struct TwinFactView<'a> {
     bytes: &'a [u8],
 }
 
 impl<'a> TwinFactView<'a> {
-    /// Frames `payload` as a twin fact block; `None` when it does not frame.
+    /// Frames `payload` as a twin fact block; `None` when it is shorter than
+    /// [`TWIN_FACT_SIZE`].
     pub fn from_payload(payload: &'a [u8]) -> Option<Self> {
-        let len = twin_frame(payload)?;
         Some(Self {
-            bytes: &payload[..len],
+            bytes: payload.get(..TWIN_FACT_SIZE)?,
         })
     }
 
@@ -679,23 +633,6 @@ impl<'a> TwinFactView<'a> {
     /// (FR72): the FR23 inverse.
     pub fn snapshot(&self) -> u32 {
         read_u32_le(self.bytes, TWIN_SNAPSHOT_OFFSET)
-    }
-
-    /// The round's subgroup size; 0 for a penalty-only block.
-    pub fn m(&self) -> u8 {
-        self.bytes[TWIN_M_OFFSET]
-    }
-
-    /// The round's index `k` (the opener's creator rank at its parent); `None`
-    /// for a penalty-only block.
-    pub fn round(&self) -> Option<u32> {
-        (self.m() > 0).then(|| read_u32_le(self.bytes, TWIN_FACT_PREFIX_SIZE))
-    }
-
-    /// Subgroup member `i` in ascending `node_value` order; `None` for `i ≥ m`.
-    pub fn member(&self, i: usize) -> Option<u32> {
-        (i < usize::from(self.m()))
-            .then(|| read_u32_le(self.bytes, TWIN_FACT_PREFIX_SIZE + 4 + 4 * i))
     }
 }
 
@@ -2689,23 +2626,19 @@ mod tests {
 
     /// Writes a twin fact block payload proving `twin` into `out`; returns its
     /// length.
-    fn write_twin(out: &mut [u8], twin: &BlockView<'_>, snapshot: u32, members: &[u32]) -> usize {
+    fn write_twin(out: &mut [u8], twin: &BlockView<'_>, snapshot: u32) -> usize {
         write_twin_fact(
             out,
             &twin.serialized_bytes()[..HEADER_SIZE],
             &calculate_hash(twin.payload()),
             snapshot,
-            TEST_ROUND,
-            members,
         )
         .unwrap()
     }
 
-    const TEST_ROUND: u32 = 0x1314_1516;
-
-    /// Story 8.6 code review P6 — the writer against hand-placed bytes, every
-    /// offset counted here from the field widths (header ‖ 32-byte payload
-    /// hash ‖ snapshot LE ‖ `m` ‖ `k` LE ‖ members LE), not from the layout
+    /// Story 8.6 code review P6, restated for DEC-504 — the writer against
+    /// hand-placed bytes, every offset counted here from the field widths
+    /// (header ‖ 32-byte payload hash ‖ snapshot LE), not from the layout
     /// constants the writer and [`TwinFactView`] share; the view reads the
     /// hand-placed bytes back.
     #[test]
@@ -2715,44 +2648,29 @@ mod tests {
             *byte = i as u8;
         }
         let hash = [0xA5u8; 32];
-        let mut expected = [0u8; HEADER_SIZE + 32 + 4 + 1 + 4 + 8];
+        let mut expected = [0u8; HEADER_SIZE + 32 + 4];
         expected[..HEADER_SIZE].copy_from_slice(&header);
         expected[HEADER_SIZE..HEADER_SIZE + 32].copy_from_slice(&hash);
         let at = HEADER_SIZE + 32;
         expected[at..at + 4].copy_from_slice(&[0x04, 0x03, 0x02, 0x01]);
-        expected[at + 4] = 2;
-        expected[at + 5..at + 9].copy_from_slice(&[0x16, 0x15, 0x14, 0x13]);
-        expected[at + 9..at + 17].copy_from_slice(&[7, 0, 0, 0, 0, 1, 0, 0]);
 
         let mut out = [0u8; HEADER_SIZE + 64];
-        let len =
-            write_twin_fact(&mut out, &header, &hash, 0x0102_0304, TEST_ROUND, &[7, 256]).unwrap();
+        let len = write_twin_fact(&mut out, &header, &hash, 0x0102_0304).unwrap();
         assert_eq!(&out[..len], &expected[..]);
         let view = TwinFactView::from_payload(&expected).unwrap();
         assert_eq!(view.proof_header(), &header[..]);
-        assert_eq!(view.m(), 2);
-        assert_eq!(view.round(), Some(TEST_ROUND));
-        assert_eq!((view.member(0), view.member(1)), (Some(7), Some(256)));
-
-        // Penalty-only: `m = 0`, no `k`, no members.
-        let mut penalty = [0u8; HEADER_SIZE + 32 + 4 + 1];
-        penalty.copy_from_slice(&expected[..HEADER_SIZE + 32 + 4 + 1]);
-        penalty[at + 4] = 0;
-        let len = write_twin_fact(&mut out, &header, &hash, 0x0102_0304, TEST_ROUND, &[]).unwrap();
-        assert_eq!(&out[..len], &penalty[..]);
-        assert_eq!(TwinFactView::from_payload(&penalty).unwrap().round(), None);
+        assert_eq!(view.proof_payload_hash(), &hash[..]);
+        assert_eq!(view.snapshot(), 0x0102_0304);
     }
 
-    fn twin_block(members: &[u32]) -> Block {
+    fn twin_block() -> Block {
         let twin = preimage_block();
         let mut builder = BlockBuilder::new().header(BlockHeader {
             payload_type: 0,
             ..sample_header()
         });
-        let out = builder
-            .twin_fact_payload_mut(twin_fact_size(members.len()))
-            .unwrap();
-        write_twin(out, &twin.view(), 0x0D0C_0B0A, members);
+        let out = builder.twin_fact_payload_mut(TWIN_FACT_SIZE).unwrap();
+        write_twin(out, &twin.view(), 0x0D0C_0B0A);
         builder.build_signed(&test_crypto()).unwrap()
     }
 
@@ -2770,9 +2688,9 @@ mod tests {
     }
 
     #[test]
-    fn twin_view_reads_every_field_of_a_round_opening_block() {
+    fn twin_view_reads_every_field() {
         let twin = preimage_block();
-        let block = twin_block(&[3, 1, 4]);
+        let block = twin_block();
         let view = block.view();
         assert_eq!(view.payload_type(), PAYLOAD_TYPE_TWIN_FACT);
         let proof = TwinFactView::from_payload(view.payload()).expect("frames");
@@ -2787,42 +2705,17 @@ mod tests {
         assert_eq!(proof.proof_signature(), twin.view().signature());
         assert_eq!(proof.proof_payload_hash(), &calculate_hash(twin.payload()));
         assert_eq!(proof.snapshot(), 0x0D0C_0B0A);
-        assert_eq!(proof.m(), 3);
-        assert_eq!(proof.round(), Some(TEST_ROUND));
-        assert_eq!(
-            [
-                proof.member(0),
-                proof.member(1),
-                proof.member(2),
-                proof.member(3)
-            ],
-            [Some(3), Some(1), Some(4), None]
-        );
         assert_eq!(view.content_length(), Some(block.len()));
-        assert_eq!(block.len(), HEADER_SIZE + twin_fact_size(3));
+        assert_eq!(block.len(), HEADER_SIZE + TWIN_FACT_SIZE);
         assert_recovers(&block);
     }
 
-    #[test]
-    fn a_penalty_only_block_frames_without_members() {
-        let block = twin_block(&[]);
-        let proof = TwinFactView::from_payload(block.payload()).expect("frames");
-        assert_eq!(proof.m(), 0);
-        assert_eq!(proof.round(), None);
-        assert_eq!(proof.member(0), None);
-        assert_eq!(
-            block.content_length(),
-            Some(HEADER_SIZE + TWIN_FACT_PREFIX_SIZE)
-        );
-        assert_recovers(&block);
-    }
-
-    /// The layout golden: the proof header, its payload hash, the snapshot, `m`,
-    /// then the members, all little-endian, at fixed offsets.
+    /// The layout golden: the proof header, its payload hash and the snapshot,
+    /// little-endian, at fixed offsets, and nothing after them (DEC-504).
     #[test]
     fn twin_payload_layout_is_pinned() {
         let twin = preimage_block();
-        let block = twin_block(&[0x0102_0304, 0x0506_0708]);
+        let block = twin_block();
         let payload = block.payload();
         assert_eq!(
             &payload[..HEADER_SIZE],
@@ -2834,62 +2727,37 @@ mod tests {
         );
         assert_eq!(
             &payload[HEADER_SIZE + 32..],
-            &[
-                0x0A, 0x0B, 0x0C, 0x0D, // snapshot LE
-                2,    // m
-                0x16, 0x15, 0x14, 0x13, // k LE
-                0x04, 0x03, 0x02, 0x01, // member 0 LE
-                0x08, 0x07, 0x06, 0x05, // member 1 LE
-            ]
+            &[0x0A, 0x0B, 0x0C, 0x0D] // snapshot LE
         );
     }
 
     #[test]
-    fn twin_sizes_match_the_ratified_figures() {
+    fn twin_size_matches_the_ratified_figure() {
         #[cfg(feature = "schnorr")]
-        let expected = (159, 479, 559);
+        let expected = (158, 280);
         #[cfg(feature = "bls-min-sig")]
-        let expected = (143, 463, 543);
+        let expected = (142, 248);
         #[cfg(feature = "bls-min-pk")]
-        let expected = (191, 511, 591);
-        assert_eq!(
-            (
-                TWIN_FACT_PREFIX_SIZE,
-                twin_fact_size(79),
-                twin_fact_size(99)
-            ),
-            expected
-        );
+        let expected = (190, 344);
+        assert_eq!((TWIN_FACT_SIZE, HEADER_SIZE + TWIN_FACT_SIZE), expected);
     }
 
+    /// A payload one byte short of [`TWIN_FACT_SIZE`] does not frame; bytes
+    /// after the frame are padding, as for every other type.
     #[test]
-    fn content_length_refuses_a_malformed_twin_payload() {
-        let full = twin_block(&[7, 8]);
+    fn content_length_refuses_a_short_twin_payload_and_frames_padding_away() {
+        let full = twin_block();
         let payload = full.payload();
-        // Cut before `m`.
-        assert!(
-            raw_twin_block(&payload[..TWIN_FACT_PREFIX_SIZE - 1])
-                .content_length()
-                .is_none()
-        );
-        // `m = 2` with one member.
-        assert!(
-            raw_twin_block(&payload[..TWIN_FACT_PREFIX_SIZE + 4 + 4])
-                .content_length()
-                .is_none()
-        );
-        // `m` above the largest subgroup.
-        let mut over = [0u8; TWIN_FACT_PREFIX_SIZE + 4 + 4 * (APPROVAL_MAX_SUBGROUP + 1)];
-        over[..TWIN_FACT_PREFIX_SIZE].copy_from_slice(&payload[..TWIN_FACT_PREFIX_SIZE]);
-        over[TWIN_M_OFFSET] = u8::try_from(APPROVAL_MAX_SUBGROUP + 1).unwrap();
-        assert!(raw_twin_block(&over).content_length().is_none());
-        assert!(TwinFactView::from_payload(&over).is_none());
-        // Bytes after the framed length are padding: the frame stays shorter.
-        let mut trailing = [0u8; TWIN_FACT_PREFIX_SIZE + 4 + 4 * 2 + 3];
+        let short = raw_twin_block(&payload[..TWIN_FACT_SIZE - 1]);
+        assert!(short.content_length().is_none());
+        assert!(TwinFactView::from_payload(&payload[..TWIN_FACT_SIZE - 1]).is_none());
+        let mut trailing = [0u8; TWIN_FACT_SIZE + 3];
         trailing[..payload.len()].copy_from_slice(payload);
         let block = raw_twin_block(&trailing);
         assert_eq!(block.content_length(), Some(full.len()));
         assert!(block.content_length() < Some(block.len()));
+        let view = TwinFactView::from_payload(&trailing).expect("frames");
+        assert_eq!(view.snapshot(), 0x0D0C_0B0A);
     }
 
     /// The proof's preimage is the other twin's own, so its signature verifies
@@ -2897,7 +2765,7 @@ mod tests {
     #[test]
     fn the_proof_preimage_is_the_twins_own_and_verifies() {
         let twin = preimage_block();
-        let block = twin_block(&[]);
+        let block = twin_block();
         let proof = TwinFactView::from_payload(block.payload()).unwrap();
         assert_eq!(
             proof.proof_signing_preimage(),
@@ -2919,57 +2787,37 @@ mod tests {
         let twin = preimage_block();
         let header = &twin.serialized_bytes()[..HEADER_SIZE];
         let hash = calculate_hash(twin.view().payload());
-        for m in [0usize, 1, 79, 99] {
-            let members: [u32; APPROVAL_MAX_SUBGROUP] =
-                core::array::from_fn(|i| 1000 + 3 * i as u32);
-            let mut builder = BlockBuilder::new().header(BlockHeader {
-                payload_type: 0,
-                ..sample_header()
-            });
-            let out = builder.twin_fact_payload_mut(twin_fact_size(m)).unwrap();
-            let len = write_twin_fact(out, header, &hash, 0xA1B2_C3D4, 7, &members[..m]).unwrap();
-            assert_eq!(len, twin_fact_size(m));
-            let block = builder.build_signed(&test_crypto()).unwrap();
-            let view = TwinFactView::from_payload(block.payload()).expect("frames");
-            assert_eq!(view.proof_header(), header);
-            assert_eq!(view.proof_payload_hash(), &hash[..]);
-            assert_eq!(view.snapshot(), 0xA1B2_C3D4);
-            assert_eq!(usize::from(view.m()), m);
-            assert_eq!(view.round(), (m > 0).then_some(7));
-            for (i, member) in members[..m].iter().enumerate() {
-                assert_eq!(view.member(i), Some(*member));
-            }
-            assert_eq!(view.member(m), None);
-        }
+        let mut builder = BlockBuilder::new().header(BlockHeader {
+            payload_type: 0,
+            ..sample_header()
+        });
+        let out = builder.twin_fact_payload_mut(TWIN_FACT_SIZE).unwrap();
+        let len = write_twin_fact(out, header, &hash, 0xA1B2_C3D4).unwrap();
+        assert_eq!(len, TWIN_FACT_SIZE);
+        let block = builder.build_signed(&test_crypto()).unwrap();
+        let view = TwinFactView::from_payload(block.payload()).expect("frames");
+        assert_eq!(view.proof_header(), header);
+        assert_eq!(view.proof_payload_hash(), &hash[..]);
+        assert_eq!(view.snapshot(), 0xA1B2_C3D4);
     }
 
     #[test]
-    fn write_twin_fact_refuses_an_oversized_round_a_short_room_and_a_bad_header() {
+    fn write_twin_fact_refuses_a_short_room_and_a_bad_header() {
         let twin = preimage_block();
         let header = &twin.serialized_bytes()[..HEADER_SIZE];
         let hash = [9u8; HASH_SIZE];
-        let members = [1u32; APPROVAL_MAX_SUBGROUP + 1];
-        let mut out = [0u8; MAX_PAYLOAD_SIZE];
-        assert!(write_twin_fact(&mut out, header, &hash, 0, 0, &members).is_err());
-        assert!(
-            write_twin_fact(
-                &mut out,
-                header,
-                &hash,
-                0,
-                0,
-                &members[..APPROVAL_MAX_SUBGROUP]
-            )
-            .is_ok()
-        );
-        let mut short = [0u8; TWIN_FACT_PREFIX_SIZE + 4 + 4 * 2 - 1];
+        let mut short = [0u8; TWIN_FACT_SIZE - 1];
         assert!(matches!(
-            write_twin_fact(&mut short, header, &hash, 0, 0, &members[..2]),
+            write_twin_fact(&mut short, header, &hash, 0),
             Err(BlockError::PayloadTooLarge { max, actual })
-                if max == short.len() && actual == twin_fact_size(2)
+                if max == short.len() && actual == TWIN_FACT_SIZE
         ));
-        assert!(write_twin_fact(&mut short, header, &hash, 0, 0, &members[..1]).is_ok());
-        assert!(write_twin_fact(&mut out, &header[1..], &hash, 0, 0, &[]).is_err());
+        let mut exact = [0u8; TWIN_FACT_SIZE];
+        assert!(matches!(
+            write_twin_fact(&mut exact, header, &hash, 0),
+            Ok(TWIN_FACT_SIZE)
+        ));
+        assert!(write_twin_fact(&mut exact, &header[1..], &hash, 0).is_err());
     }
 
     #[test]
