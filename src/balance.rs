@@ -16,7 +16,9 @@ pub const NODE_INFO_SIZE: usize = 16 + PUBLIC_KEY_SIZE;
 ///
 /// The count is a `u32` (DEC-222): a balance replay must not be split by a count
 /// limit, and at large block-size tiers a block holds more than 65 535 entries.
-pub(crate) const BALANCE_HEADER_SIZE: usize = 8;
+/// Exported for the blockchain's FR50 `K_max`, the entry count that fits a
+/// chain's `block_size_limit` (DEC-517).
+pub const BALANCE_HEADER_SIZE: usize = 8;
 
 /// Offset of `max_node_id` in the balance payload header, after the count.
 pub(crate) const BALANCE_MAX_NODE_ID_OFFSET: usize = 4;

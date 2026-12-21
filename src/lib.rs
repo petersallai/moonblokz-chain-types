@@ -43,7 +43,8 @@ const _: () = assert!(moonblokz_crypto::MULTI_SIGNATURE_SIZE == moonblokz_crypto
 pub use moonblokz_crypto::{PUBLIC_KEY_SIZE, SIGNATURE_SIZE};
 
 pub use balance::{
-    BalanceBlockPayloadView, BalanceIterator, NODE_INFO_SIZE, NodeInfo, NodeInfoView,
+    BALANCE_HEADER_SIZE, BalanceBlockPayloadView, BalanceIterator, NODE_INFO_SIZE, NodeInfo,
+    NodeInfoView,
 };
 pub use block::{
     APPROVAL_DEVIATION_SEQUENCE_OFFSET, APPROVAL_LATE_COUNT_SIZE, APPROVAL_LATE_ENTRY_SIZE,
