@@ -759,7 +759,8 @@ impl Registration {
 /// transaction count, bounds it further on small tiers. Sizes the
 /// [`ComplexTransaction`] builder; not a validity rule.
 pub const MAX_TRANSACTION_SIZE: usize = {
-    let protocol = TX_HEADER_SIZE + 2 + 255 * BALANCE_INPUT_SIZE + 255 * UTXO_OUTPUT_SIZE;
+    let protocol =
+        TX_HEADER_SIZE + 2 + 255 * BALANCE_INPUT_SIZE + MAX_COMPLEX_OUTPUTS * UTXO_OUTPUT_SIZE;
     let payload = MAX_PAYLOAD_SIZE - 2;
     if protocol < payload {
         protocol
@@ -777,6 +778,13 @@ const _: () = assert!(REGISTRATION_SIZE <= MAX_TRANSACTION_SIZE);
 const _: () = assert!(NODE_TRANSFER_SIGNATURE_OFFSET + SIGNATURE_SIZE == NODE_TRANSFER_SIZE);
 const _: () = assert!(REGISTRATION_SIGNATURE_OFFSET + SIGNATURE_SIZE == REGISTRATION_SIZE);
 const _: () = assert!(1 + UTXO_INPUT_SIGNATURE_OFFSET + SIGNATURE_SIZE == UTXO_INPUT_SIZE);
+
+/// The most outputs a complex transaction holds: its output count is a `u8`.
+/// It also bounds a block's UTXO outputs on every build: FR51's carry-forward
+/// re-creates a dropping block's above-fee outputs in one zero-input complex
+/// transaction (DEC-546), so a block with more could owe a carry-forward no
+/// creator can build (DEC-552).
+pub const MAX_COMPLEX_OUTPUTS: usize = u8::MAX as usize;
 
 /// The encoded size of a complex transaction with no input and no output: the
 /// common header and the input and output counts. A complex transaction is
