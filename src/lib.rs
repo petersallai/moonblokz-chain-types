@@ -61,9 +61,9 @@ pub use chain_config::{
 pub use error::BlockError;
 pub use hash::{HASH_SIZE, calculate_hash};
 pub use transaction::{
-    BalanceInputView, BalanceOutputView, ComplexTransaction, ComplexTransactionView, InputIterator,
-    InputView, MAX_TRANSACTION_SIZE, MIN_TRANSACTION_SIZE, NODE_TRANSFER_SIZE, NodeTransfer,
-    NodeTransferView, OutputIterator, OutputView, REGISTRATION_SIZE, Registration,
-    RegistrationView, TransactionBlockPayloadView, TransactionIterator, TransactionView,
-    UtxoInputView, UtxoOutputView,
+    BalanceInputView, BalanceOutputView, COMPLEX_TRANSACTION_BASE_SIZE, ComplexTransaction,
+    ComplexTransactionView, InputIterator, InputView, MAX_TRANSACTION_SIZE, MIN_TRANSACTION_SIZE,
+    NODE_TRANSFER_SIZE, NodeTransfer, NodeTransferView, OutputIterator, OutputView,
+    REGISTRATION_SIZE, Registration, RegistrationView, TransactionBlockPayloadView,
+    TransactionIterator, TransactionView, UTXO_OUTPUT_SIZE, UtxoInputView, UtxoOutputView,
 };
