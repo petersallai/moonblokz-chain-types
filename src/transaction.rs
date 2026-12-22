@@ -58,8 +58,11 @@ const BALANCE_INPUT_SIGNATURE_OFFSET: usize = 24;
 const BALANCE_INPUT_SIZE: usize = 1 + BALANCE_INPUT_SIGNATURE_OFFSET + SIGNATURE_SIZE;
 
 // Output sizes (including type byte).
-// UTXO output: type ‖ address (the owner's public key, DEC-253) ‖ amount u64.
-const UTXO_OUTPUT_SIZE: usize = 1 + PUBLIC_KEY_SIZE + 8;
+/// The encoded size of a UTXO output: type ‖ address (the owner's public key,
+/// DEC-253) ‖ amount u64. With [`COMPLEX_TRANSACTION_BASE_SIZE`] it sizes an
+/// FR51 carry-forward from its output count without building it (a creator's
+/// RAM bound, Story 9.5); not a validity rule.
+pub const UTXO_OUTPUT_SIZE: usize = 1 + PUBLIC_KEY_SIZE + 8;
 const BALANCE_OUTPUT_SIZE: usize = 13;
 
 // Input type discriminators.
@@ -756,7 +759,8 @@ impl Registration {
 /// transaction count, bounds it further on small tiers. Sizes the
 /// [`ComplexTransaction`] builder; not a validity rule.
 pub const MAX_TRANSACTION_SIZE: usize = {
-    let protocol = TX_HEADER_SIZE + 2 + 255 * BALANCE_INPUT_SIZE + 255 * UTXO_OUTPUT_SIZE;
+    let protocol =
+        TX_HEADER_SIZE + 2 + 255 * BALANCE_INPUT_SIZE + MAX_COMPLEX_OUTPUTS * UTXO_OUTPUT_SIZE;
     let payload = MAX_PAYLOAD_SIZE - 2;
     if protocol < payload {
         protocol
@@ -775,13 +779,26 @@ const _: () = assert!(NODE_TRANSFER_SIGNATURE_OFFSET + SIGNATURE_SIZE == NODE_TR
 const _: () = assert!(REGISTRATION_SIGNATURE_OFFSET + SIGNATURE_SIZE == REGISTRATION_SIZE);
 const _: () = assert!(1 + UTXO_INPUT_SIGNATURE_OFFSET + SIGNATURE_SIZE == UTXO_INPUT_SIZE);
 
+/// The most outputs a complex transaction holds: its output count is a `u8`.
+/// It also bounds a block's UTXO outputs on every build: FR51's carry-forward
+/// re-creates a dropping block's above-fee outputs in one zero-input complex
+/// transaction (DEC-546), so a block with more could owe a carry-forward no
+/// creator can build (DEC-552).
+pub const MAX_COMPLEX_OUTPUTS: usize = u8::MAX as usize;
+
+/// The encoded size of a complex transaction with no input and no output: the
+/// common header and the input and output counts. A complex transaction is
+/// this plus its inputs and outputs (see [`UTXO_OUTPUT_SIZE`]).
+pub const COMPLEX_TRANSACTION_BASE_SIZE: usize = TX_HEADER_SIZE + 2;
+
 /// The smallest transaction a mempool holds (DEC-461): a complex transaction
 /// with one UTXO input and one balance output. Every other kind is larger; a
 /// complex transaction has at least one output (DEC-308), and a zero-input
 /// one (a carry-forward, FR51) is a block creator's own, never a mempool
 /// entry. Bounds how many transactions one block can carry; not a validity
 /// rule.
-pub const MIN_TRANSACTION_SIZE: usize = TX_HEADER_SIZE + 2 + UTXO_INPUT_SIZE + BALANCE_OUTPUT_SIZE;
+pub const MIN_TRANSACTION_SIZE: usize =
+    COMPLEX_TRANSACTION_BASE_SIZE + UTXO_INPUT_SIZE + BALANCE_OUTPUT_SIZE;
 const _: () = assert!(MIN_TRANSACTION_SIZE < NODE_TRANSFER_SIZE);
 const _: () = assert!(MIN_TRANSACTION_SIZE < REGISTRATION_SIZE);
 // The smallest input and the smallest output it is built from.
@@ -807,7 +824,7 @@ impl ComplexTransaction {
         data[6] = 0; // output_count
         Self {
             data,
-            len: TX_HEADER_SIZE + 2,
+            len: COMPLEX_TRANSACTION_BASE_SIZE,
             outputs_started: false,
         }
     }
